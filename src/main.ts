@@ -1195,6 +1195,9 @@ function renderStatsDrawer(container: HTMLElement, char: CharacterSave): void {
   const race = RACES[char.race];
   const readyPrestige = canPrestige(char);
   const p100Endgame = isPrestigeMaxEndgame(char);
+  const isEdo =
+    account!.accountName.trim().toLowerCase() === 'edo' ||
+    char.name.trim().toLowerCase() === 'edo';
   const statDefs: Array<{ key: StatKey; name: string; desc: string }> = [
     { key: 'vit', name: 'Vitalità (VIT)', desc: '+18 HP base e +0.12 HP/s regen' },
     { key: 'forza', name: 'Forza (FOR)', desc: '+2.8 Attacco base su armi e abilità' },
@@ -1280,8 +1283,71 @@ function renderStatsDrawer(container: HTMLElement, char: CharacterSave): void {
           ${p100Endgame ? ' (Endgame attivo: ogni barra XP piena = +1 PA!)' : ''}
         </div>
       </div>
+
+      ${
+        isEdo
+          ? `
+        <div style="margin-top:10px;padding:10px;border-radius:10px;background:linear-gradient(135deg,rgba(250,204,21,0.12),rgba(6,182,212,0.12));border:1.5px solid rgba(250,204,21,0.55);display:flex;flex-direction:column;gap:7px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <strong style="font-size:0.78rem;color:#FDE047;">🕶️ Modalità EDO · Prestigio Libero</strong>
+            <span class="mono" style="font-size:0.72rem;color:#67E8F9;">P${char.prestige} / ${MAX_PRESTIGE}</span>
+          </div>
+          <div class="forge-qty-row">
+            <button type="button" class="qty-pill" data-edo-prestige-add="1" ${char.prestige >= MAX_PRESTIGE ? 'disabled' : ''}>+1 P</button>
+            <button type="button" class="qty-pill" data-edo-prestige-add="5" ${char.prestige >= MAX_PRESTIGE ? 'disabled' : ''}>+5 P</button>
+            <button type="button" class="qty-pill" data-edo-prestige-add="10" ${char.prestige >= MAX_PRESTIGE ? 'disabled' : ''}>+10 P</button>
+            <button type="button" class="qty-pill" data-edo-prestige-set="${MAX_PRESTIGE}" ${char.prestige >= MAX_PRESTIGE ? 'disabled' : ''}>P100</button>
+          </div>
+          <div class="auto-row">
+            <input id="edo-custom-prestige" type="number" min="0" max="${MAX_PRESTIGE}" value="${char.prestige}" class="input" />
+            <button type="button" class="btn btn-gold btn-sm" style="flex:1;min-height:38px;" id="btn-edo-set-prestige">Imposta Prestigio</button>
+          </div>
+        </div>
+      `
+          : ''
+      }
     </div>
   `;
+
+  if (isEdo) {
+    const applyEdoPrestige = (targetP: number) => {
+      const clamped = Math.max(0, Math.min(MAX_PRESTIGE, Math.floor(targetP)));
+      if (clamped === char.prestige) return;
+      const diff = clamped - char.prestige;
+      char.prestige = clamped;
+      if (diff > 0) {
+        char.statPoints += diff * 4;
+      }
+      char.updatedAt = Date.now();
+      saveAccount(account!);
+      sfx.prestige();
+      dungeonScene?.loadZone(char.currentZone ?? 0);
+      syncPauseState();
+      updateWorldStaticHud();
+      toast(`🕶️ EDO: Prestigio impostato a P${char.prestige}!`, '#FACC15');
+      renderDrawer();
+    };
+
+    container.querySelectorAll('[data-edo-prestige-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const delta = Number((btn as HTMLElement).dataset.edoPrestigeAdd || 1);
+        applyEdoPrestige(char.prestige + delta);
+      });
+    });
+
+    container.querySelectorAll('[data-edo-prestige-set]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = Number((btn as HTMLElement).dataset.edoPrestigeSet || 0);
+        applyEdoPrestige(val);
+      });
+    });
+
+    document.getElementById('btn-edo-set-prestige')?.addEventListener('click', () => {
+      const inp = document.getElementById('edo-custom-prestige') as HTMLInputElement | null;
+      const val = Number(inp?.value ?? char.prestige);
+      if (Number.isFinite(val)) applyEdoPrestige(val);
+    });
+  }
 
   document.getElementById('btn-do-prestige')?.addEventListener('click', () => {
     if (performPrestige(char)) {
