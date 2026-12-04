@@ -1,0 +1,16 @@
+{
+  "name": "5 Terre",
+  "short_name": "5 Terre",
+  "description": "Action RPG 2D Pixel Art con 5 razze, 6 zone, Prestigio 100 e loot Mitico & Xeno.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B0F1A",
+  "theme_color": "#0B0F1A",
+  "lang": "it",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
