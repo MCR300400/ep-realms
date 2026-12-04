@@ -94,6 +94,8 @@ const vInput: VirtualInputState = {
 let toastContainer: HTMLDivElement | null = null;
 let overlayContainer: HTMLDivElement | null = null;
 let drawerContainer: HTMLDivElement | null = null;
+let resetFloatingJoystick: (() => void) | null = null;
+let cleanupGlobalTouchListeners: (() => void) | null = null;
 
 function esc(str: string): string {
   return String(str ?? '')
@@ -141,6 +143,11 @@ function toast(msg: string, accentHex = '#06B6D4'): void {
   }, 2000);
 }
 
+function syncPauseState(): void {
+  const hasOverlay = Boolean(overlayContainer && overlayContainer.innerHTML.trim().length > 0);
+  dungeonScene?.setPaused(openDrawer !== null || hasOverlay);
+}
+
 function closeOverlay(): void {
   if (forgeAnimTimer !== null) {
     window.clearTimeout(forgeAnimTimer);
@@ -151,11 +158,14 @@ function closeOverlay(): void {
     autoForgeInterval = null;
   }
   if (overlayContainer) overlayContainer.innerHTML = '';
+  syncPauseState();
 }
 
 function showOverlay(html: string): void {
   ensureGlobalLayers();
+  resetFloatingJoystick?.();
   overlayContainer!.innerHTML = `<div class="overlay-backdrop"><div class="overlay-card">${html}</div></div>`;
+  syncPauseState();
 }
 
 function showDialogueOverlay(title: string, lines: StoryDialogue[], onContinue: () => void): void {
@@ -187,7 +197,7 @@ function showDialogueOverlay(title: string, lines: StoryDialogue[], onContinue: 
 function closeDrawer(): void {
   openDrawer = null;
   if (drawerContainer) drawerContainer.innerHTML = '';
-  dungeonScene?.setPaused(false);
+  syncPauseState();
   dungeonScene?.refreshPlayerStats(false);
   updateWorldStaticHud();
 }
@@ -197,12 +207,17 @@ function setDrawer(tab: DrawerTab): void {
     closeDrawer();
     return;
   }
+  resetFloatingJoystick?.();
   openDrawer = tab;
-  dungeonScene?.setPaused(true);
+  syncPauseState();
   renderDrawer();
 }
 
 function destroyPhaser(): void {
+  resetFloatingJoystick?.();
+  cleanupGlobalTouchListeners?.();
+  cleanupGlobalTouchListeners = null;
+  resetFloatingJoystick = null;
   if (phaserGame) {
     phaserGame.destroy(true);
     phaserGame = null;
@@ -830,6 +845,9 @@ function mountPhaserOpenWorld(initialZoneIdx: number): void {
           // Morire azzera la serie consecutiva segreta prima dello sblocco
           char.demonKingStreak = 0;
         }
+        // Chiudi eventuali pannelli aperti così il modal di rinascita non entra mai in conflitto
+        openDrawer = null;
+        if (drawerContainer) drawerContainer.innerHTML = '';
         saveAccount(account!);
         dungeonScene?.setPaused(true);
         showOverlay(`
@@ -917,6 +935,18 @@ function bindTouchControls(): void {
     vInput.moveY = 0;
   };
 
+  resetFloatingJoystick = resetStick;
+  cleanupGlobalTouchListeners?.();
+  const onVisChange = () => {
+    if (document.hidden) resetStick();
+  };
+  window.addEventListener('blur', resetStick);
+  document.addEventListener('visibilitychange', onVisChange);
+  cleanupGlobalTouchListeners = () => {
+    window.removeEventListener('blur', resetStick);
+    document.removeEventListener('visibilitychange', onVisChange);
+  };
+
   viewport.addEventListener('pointerdown', (e) => {
     // Non intercettare i tap sui pulsanti flottanti Abilità / Pozione
     if (actionsEl.contains(e.target as Node)) return;
@@ -926,7 +956,11 @@ function bindTouchControls(): void {
     originX = e.clientX - rect.left;
     originY = e.clientY - rect.top;
     activePointerId = e.pointerId;
-    viewport.setPointerCapture(e.pointerId);
+    try {
+      viewport.setPointerCapture(e.pointerId);
+    } catch {
+      // Alcuni browser mobile possono rifiutare pointer capture su tocchi sintetici
+    }
 
     stick.style.left = `${originX}px`;
     stick.style.top = `${originY}px`;
@@ -948,6 +982,10 @@ function bindTouchControls(): void {
 
   viewport.addEventListener('pointercancel', (e) => {
     if (e.pointerId === activePointerId) resetStick();
+  });
+
+  viewport.addEventListener('lostpointercapture', () => {
+    resetStick();
   });
 
   document.getElementById('pad-skill')?.addEventListener('pointerdown', (e) => {

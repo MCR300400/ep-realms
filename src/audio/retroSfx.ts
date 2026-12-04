@@ -1,6 +1,15 @@
 class RetroSfx {
   private ctx: AudioContext | null = null;
   public muted = false;
+  private lastPlayed = new Map<string, number>();
+
+  private canPlay(key: string, minGapMs: number): boolean {
+    const now = performance.now();
+    const prev = this.lastPlayed.get(key) || 0;
+    if (now - prev < minGapMs) return false;
+    this.lastPlayed.set(key, now);
+    return true;
+  }
 
   private ensure(): AudioContext | null {
     if (this.muted) return null;
@@ -24,35 +33,51 @@ class RetroSfx {
   ): void {
     const ctx = this.ensure();
     if (!ctx) return;
-    const now = ctx.currentTime + delay;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    if (endFreq !== freq) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + duration);
+    try {
+      const now = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq !== freq) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + duration);
+      }
+      gain.gain.setValueAtTime(volume, now);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+      osc.start(now);
+      osc.stop(now + duration + 0.01);
+    } catch {
+      // Evita blocchi WebAudio su iOS/Android
     }
-    gain.gain.setValueAtTime(volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + duration);
   }
 
   slash(): void {
+    if (!this.canPlay('atk', 55)) return;
     this.tone(420, 140, 0.09, 'sawtooth', 0.06);
   }
 
   bow(): void {
+    if (!this.canPlay('atk', 55)) return;
     this.tone(680, 280, 0.08, 'triangle', 0.06);
   }
 
   scythe(): void {
+    if (!this.canPlay('atk', 55)) return;
     this.tone(280, 95, 0.14, 'sawtooth', 0.08);
   }
 
   hit(crit = false): void {
+    if (!this.canPlay('hit', 45)) return;
     if (crit) {
       this.tone(620, 980, 0.07, 'square', 0.08);
       this.tone(980, 420, 0.09, 'square', 0.07, 0.05);
@@ -62,6 +87,7 @@ class RetroSfx {
   }
 
   playerHurt(): void {
+    if (!this.canPlay('hurt', 120)) return;
     this.tone(170, 65, 0.14, 'sawtooth', 0.09);
   }
 
@@ -80,6 +106,7 @@ class RetroSfx {
   }
 
   loot(highRarity = false): void {
+    if (!this.canPlay(highRarity ? 'lootHi' : 'loot', highRarity ? 120 : 65)) return;
     if (highRarity) {
       this.tone(523, 523, 0.09, 'square', 0.07, 0);
       this.tone(659, 659, 0.09, 'square', 0.07, 0.08);

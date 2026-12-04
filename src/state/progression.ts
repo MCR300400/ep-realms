@@ -73,14 +73,14 @@ export function grantXp(
     levelsGained += 1;
   }
 
-  // Endgame Prestigio 100 Livello Massimo (100):
-  // ogni volta che si completa nuovamente la barra XP del livello massimo si accumula +1 Punto Abilità per la razza giocata
+  // Endgame Prestigio 100 Livello Massimo (100): calcolo O(1) (impossibile loop infinito)
   if (char.prestige >= MAX_PRESTIGE && char.level >= MAX_LEVEL) {
-    const capNeeded = xpRequiredForLevel(MAX_LEVEL, MAX_PRESTIGE);
-    while (char.xp >= capNeeded) {
-      char.xp -= capNeeded;
-      account.raceAbilityPoints[char.race] = (account.raceAbilityPoints[char.race] || 0) + 1;
-      abilityPointsGained += 1;
+    const capNeeded = Math.max(1, xpRequiredForLevel(MAX_LEVEL, MAX_PRESTIGE));
+    if (char.xp >= capNeeded) {
+      const gained = Math.floor(char.xp / capNeeded);
+      char.xp -= gained * capNeeded;
+      account.raceAbilityPoints[char.race] = (account.raceAbilityPoints[char.race] || 0) + gained;
+      abilityPointsGained += gained;
     }
   } else if (char.level >= MAX_LEVEL) {
     // A livello 100 (prestige < 100) mantieni barra piena pronta per il Prestigio

@@ -154,10 +154,14 @@ export class DungeonScene extends Phaser.Scene {
   private worldW = 38 * TILE_SIZE;
   private worldH = 34 * TILE_SIZE;
 
+  private enemyGroup!: Phaser.Physics.Arcade.Group;
   private heroProjectiles!: Phaser.Physics.Arcade.Group;
   private enemyProjectiles!: Phaser.Physics.Arcade.Group;
   private solidTiles!: Phaser.Physics.Arcade.StaticGroup;
   private wallTiles!: Phaser.Physics.Arcade.StaticGroup;
+  private activeFloatingTexts = 0;
+  private lastTargetCheckAt = 0;
+  private cachedHasTarget = false;
   private chests: ChestRuntime[] = [];
   private shrineSprite: Phaser.GameObjects.Sprite | null = null;
   private shrineNextUseAt = 0;
@@ -198,9 +202,17 @@ export class DungeonScene extends Phaser.Scene {
 
   public loadZone(zoneIdx: number): void {
     this.zoneIdx = Math.max(0, Math.min(ZONES.length - 1, zoneIdx));
-    this.paused = false;
     this.dead = false;
-    this.scene.restart();
+    this.paused = false;
+    this.activeFloatingTexts = 0;
+    this.lastTargetCheckAt = 0;
+    this.cachedHasTarget = false;
+    if (this.physics?.world) {
+      this.physics.world.resume();
+    }
+    if (this.sys?.isActive()) {
+      this.scene.restart();
+    }
   }
 
   public setPaused(p: boolean): void {
@@ -214,6 +226,13 @@ export class DungeonScene extends Phaser.Scene {
   public respawnAtSanctuary(): void {
     if (!this.player || !this.layout) return;
     this.dead = false;
+    this.paused = false;
+    this.activeFloatingTexts = 0;
+    this.lastTargetCheckAt = 0;
+    this.cachedHasTarget = false;
+    if (this.physics?.world) {
+      this.physics.world.resume();
+    }
     this.hp = this.stats.maxHp;
     this.invulnUntil = this.time.now + 1500;
     this.player.setPosition(
@@ -274,6 +293,13 @@ export class DungeonScene extends Phaser.Scene {
     this.drops = [];
     this.bossRespawnAt = 0;
     this.dead = false;
+    this.paused = false;
+    this.activeFloatingTexts = 0;
+    this.lastTargetCheckAt = 0;
+    this.cachedHasTarget = false;
+    if (this.physics?.world) {
+      this.physics.world.resume();
+    }
     this.nextAttackAt = 0;
     this.nextDashAt = 0;
     this.nextSkillAt = 0;
@@ -316,10 +342,30 @@ export class DungeonScene extends Phaser.Scene {
       .setOrigin(0, 0.5)
       .setDepth(22);
 
+    this.enemyGroup = this.physics.add.group();
     this.heroProjectiles = this.physics.add.group();
     this.enemyProjectiles = this.physics.add.group();
 
     this.physics.add.collider(this.player, this.solidTiles);
+    // UN SOLO collider condiviso per tutti i nemici + UN SOLO overlap proiettili (zero leak al respawn!)
+    this.physics.add.collider(this.enemyGroup, this.solidTiles);
+    this.physics.add.overlap(this.heroProjectiles, this.enemyGroup, (a, b) => {
+      const spA = a as Phaser.Physics.Arcade.Sprite;
+      const spB = b as Phaser.Physics.Arcade.Sprite;
+      const entA = spA.getData('entity') as EnemyEntity | undefined;
+      const entity = entA || (spB.getData('entity') as EnemyEntity | undefined);
+      const proj = entA ? spB : spA;
+      if (!entity || !proj.active || entity.hp <= 0) return;
+      const dmg = (proj.getData('dmg') as number) || this.stats.atk;
+      const crit = Boolean(proj.getData('crit'));
+      const pierce = Boolean(proj.getData('pierce'));
+      const hitIds = (proj.getData('hitIds') as Set<object>) || new Set();
+      if (hitIds.has(entity)) return;
+      hitIds.add(entity);
+      proj.setData('hitIds', hitIds);
+      this.damageEnemy(entity, dmg, crit);
+      if (!pierce) proj.destroy();
+    });
     this.physics.add.collider(this.heroProjectiles, this.wallTiles, (proj) => {
       (proj as Phaser.Physics.Arcade.Sprite).destroy();
     });
@@ -376,23 +422,40 @@ export class DungeonScene extends Phaser.Scene {
       (this.layout.secretRoom?.gateTiles || []).map((p) => `${p.tx},${p.ty}`)
     );
 
+    const hasWalkableNeighbor = (cx: number, cy: number): boolean => {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nt = g[cy + dy]?.[cx + dx];
+          if (nt !== undefined && nt !== 2 && nt !== 3) return true;
+        }
+      }
+      return false;
+    };
+
     for (let y = 0; y < this.layout.rows; y++) {
       for (let x = 0; x < this.layout.cols; x++) {
         const t = g[y][x];
         const wx = x * TILE_SIZE + 16;
         const wy = y * TILE_SIZE + 16;
+        const isGate = gateKeySet.has(`${x},${y}`);
         if (t === 2 || t === 3) {
-          const tile = this.solidTiles.create(wx, wy, `tile-z${zoneIndex}-${t}`) as Phaser.Physics.Arcade.Sprite;
-          tile.setDepth(2);
-          tile.refreshBody();
-          if (t === 2) {
-            const wall = this.wallTiles.create(wx, wy, `tile-z${zoneIndex}-2`) as Phaser.Physics.Arcade.Sprite;
-            wall.setVisible(false);
-            wall.refreshBody();
-            if (gateKeySet.has(`${x},${y}`)) {
-              this.secretGateSolidSprites.push(tile);
-              this.secretGateWallSprites.push(wall);
+          // Crea un corpo fisico SOLO se il tile è un bordo raggiungibile (riduce ~10x i corpi fisici!)
+          if (isGate || hasWalkableNeighbor(x, y)) {
+            const tile = this.solidTiles.create(wx, wy, `tile-z${zoneIndex}-${t}`) as Phaser.Physics.Arcade.Sprite;
+            tile.setDepth(2);
+            tile.refreshBody();
+            if (t === 2) {
+              const wall = this.wallTiles.create(wx, wy, `tile-z${zoneIndex}-2`) as Phaser.Physics.Arcade.Sprite;
+              wall.setVisible(false);
+              wall.refreshBody();
+              if (isGate) {
+                this.secretGateSolidSprites.push(tile);
+                this.secretGateWallSprites.push(wall);
+              }
             }
+          } else {
+            this.add.image(wx, wy, `tile-z${zoneIndex}-${t}`).setDepth(2);
           }
         } else {
           this.add.image(wx, wy, `tile-z${zoneIndex}-${t}`).setDepth(1);
@@ -681,7 +744,7 @@ export class DungeonScene extends Phaser.Scene {
         : kind === 'boss'
           ? `boss-z${zone.index}`
           : `mob-z${zone.index}-${kind}`;
-    const sprite = this.physics.add.sprite(x, y, key);
+    const sprite = this.enemyGroup.create(x, y, key) as Phaser.Physics.Arcade.Sprite;
     const scale =
       kind === 'superboss'
         ? 1.55
@@ -695,7 +758,6 @@ export class DungeonScene extends Phaser.Scene {
     sprite.setScale(scale);
     sprite.setCollideWorldBounds(true);
     sprite.setDepth(isAnyBoss ? 11 : 9);
-    this.physics.add.collider(sprite, this.solidTiles);
 
     // Scaling impegnativo calibrato su Liv. 1 -> 100 (+ Super Re dei Demoni Lv. 1000) + x2 ogni 10 prestigi!
     const tierMult = this.stats.enemyTierMult;
@@ -789,20 +851,7 @@ export class DungeonScene extends Phaser.Scene {
       goldReward,
     };
 
-    this.physics.add.overlap(this.heroProjectiles, sprite, (a, b) => {
-      const proj = (a === sprite ? b : a) as Phaser.Physics.Arcade.Sprite;
-      if (!proj.active || entity.hp <= 0) return;
-      const dmg = (proj.getData('dmg') as number) || this.stats.atk;
-      const crit = Boolean(proj.getData('crit'));
-      const pierce = Boolean(proj.getData('pierce'));
-      const hitIds = (proj.getData('hitIds') as Set<object>) || new Set();
-      if (hitIds.has(entity)) return;
-      hitIds.add(entity);
-      proj.setData('hitIds', hitIds);
-      this.damageEnemy(entity, dmg, crit);
-      if (!pierce) proj.destroy();
-    });
-
+    sprite.setData('entity', entity);
     this.enemies.push(entity);
   }
 
@@ -856,17 +905,24 @@ export class DungeonScene extends Phaser.Scene {
 
     if (this.attackRangeRing) {
       this.attackRangeRing.setPosition(px, py);
-      this.attackRangeRing.setRadius(this.stats.attackRangePx);
-      const hasTarget = this.findNearestTargetInRange(
-        this.stats.attackRangePx,
-        this.stats.weaponKind === 'arco'
-      ) !== null;
-      if (hasTarget) {
-        this.attackRangeRing.setStrokeStyle(1.5, 0xf87171, 0.36);
-        this.attackRangeRing.setFillStyle(0xf87171, 0.04);
-      } else {
-        this.attackRangeRing.setStrokeStyle(1.2, 0x38bdf8, 0.2);
-        this.attackRangeRing.setFillStyle(0x38bdf8, 0.025);
+      if (this.attackRangeRing.radius !== this.stats.attackRangePx) {
+        this.attackRangeRing.setRadius(this.stats.attackRangePx);
+      }
+      const now = this.time.now;
+      if (now - this.lastTargetCheckAt > 140) {
+        this.lastTargetCheckAt = now;
+        this.cachedHasTarget =
+          this.findNearestTargetInRange(
+            this.stats.attackRangePx,
+            this.stats.weaponKind === 'arco'
+          ) !== null;
+        if (this.cachedHasTarget) {
+          this.attackRangeRing.setStrokeStyle(1.5, 0xf87171, 0.36);
+          this.attackRangeRing.setFillStyle(0xf87171, 0.04);
+        } else {
+          this.attackRangeRing.setStrokeStyle(1.2, 0x38bdf8, 0.2);
+          this.attackRangeRing.setFillStyle(0x38bdf8, 0.025);
+        }
       }
     }
   }
@@ -1783,6 +1839,7 @@ export class DungeonScene extends Phaser.Scene {
     for (const d of [...this.drops]) {
       const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, d.sprite.x, d.sprite.y);
       if (dist < 42) {
+        this.tweens.killTweensOf(d.sprite);
         d.sprite.destroy();
         d.label.destroy();
         this.drops = this.drops.filter((x) => x !== d);
@@ -1795,6 +1852,7 @@ export class DungeonScene extends Phaser.Scene {
           11
         );
       } else if (time - d.spawnedAt > 60000) {
+        this.tweens.killTweensOf(d.sprite);
         d.sprite.destroy();
         d.label.destroy();
         this.drops = this.drops.filter((x) => x !== d);
@@ -1830,13 +1888,14 @@ export class DungeonScene extends Phaser.Scene {
     if (this.hp <= 0) {
       this.dead = true;
       this.player.setVelocity(0, 0);
-      this.time.delayedCall(400, () => {
-        this.cb.onPlayerDefeated();
-      });
+      this.cb.onPlayerDefeated();
     }
   }
 
   private spawnFloatingText(x: number, y: number, text: string, color: string, size = 12): void {
+    // Limita testi fluttuanti simultanei per evitare picchi di allocazione texture WebGL su mobile
+    if (this.activeFloatingTexts >= 16 && size <= 12) return;
+    this.activeFloatingTexts += 1;
     const t = this.add
       .text(x, y, text, {
         fontFamily: 'JetBrains Mono, monospace',
@@ -1852,8 +1911,11 @@ export class DungeonScene extends Phaser.Scene {
       targets: t,
       y: y - 26,
       alpha: 0,
-      duration: 600,
-      onComplete: () => t.destroy(),
+      duration: 560,
+      onComplete: () => {
+        this.activeFloatingTexts = Math.max(0, this.activeFloatingTexts - 1);
+        t.destroy();
+      },
     });
   }
 
