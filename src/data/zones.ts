@@ -246,4 +246,42 @@ export const ZONES: ZoneDef[] = [
       },
     ],
   },
+  {
+    index: 6,
+    id: 'regno-lama',
+    name: 'Regno dei Lama',
+    subtitle: 'Zona Segreta · Altopiano Supremo dei Lama',
+    raceTheme: 'lama',
+    floorColor: 0x263826,
+    floorAccent: 0x354f34,
+    wallColor: 0x78350f,
+    wallHighlight: 0xf59e0b,
+    ambientHex: '#EC4899',
+    baseEnemyLevel: 1200,
+    enemyNames: ['Lama Ariete', 'Lama Sputatore', 'Lama Imperiale'],
+    bossName: 'XenoBlood',
+    bossTitle: 'Sovrano Lama del Sangue Xeno',
+    sealName: 'Vello XenoBlood',
+    introForRace(race: RaceId, charName: string): StoryDialogue[] {
+      return [
+        {
+          speaker: 'Grande Pastore Inca',
+          role: 'Custode dei Lama',
+          text: `Incredibile, ${charName} (${RACES[race].name})! Oltre il vero Re dei Demoni esisteva solo una leggenda: l’Altopiano del Regno dei Lama!`,
+        },
+        {
+          speaker: 'Grande Pastore Inca',
+          role: 'Custode dei Lama',
+          text: 'Qui regna il temibile XenoBlood (Lv. 1M). Attento agli sputi al plasma… e ai segreti nascosti sul lato ovest della valle!',
+        },
+      ];
+    },
+    bossDialogue: [
+      {
+        speaker: 'XenoBlood',
+        role: 'Boss Supremo dei Lama (Lv. 1M)',
+        text: 'MUUU-XENO!! NESSUN MORTALE SOPRAVVIVE AL VELLO DEL SANGUE COSMICO!',
+      },
+    ],
+  },
 ];

@@ -77,6 +77,8 @@ export interface CharacterSave {
   demonKingStreak?: number; // Sconfitte consecutive del Re dei Demoni senza morire (10 = apre Stanza Segreta!)
   secretRoomUnlocked?: boolean; // Traguardo nascosto: Stanza del Super Re dei Demoni Lv.1000 aperta
   superDemonKingDefeats?: number;
+  xenoBloodDefeats?: number;
+  edoDefeats?: number;
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
   inventory: ItemInstance[];
   inventoryCapacity?: number; // Default 40, espandibile con l'oro (+10 slot per upgrade)
@@ -129,7 +131,7 @@ export interface ZoneDef {
   id: string;
   name: string;
   subtitle: string;
-  raceTheme: RaceId | 'demone';
+  raceTheme: RaceId | 'demone' | 'lama';
   floorColor: number;
   floorAccent: number;
   wallColor: number;

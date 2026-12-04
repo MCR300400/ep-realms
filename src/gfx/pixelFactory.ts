@@ -471,7 +471,7 @@ export function ensureZoneSprites32(scene: Phaser.Scene, zoneIndex: number): voi
       px(ctx, 13, 6, 2, 2, '#FEF08A');
       px(ctx, 17, 6, 2, 2, '#FEF08A');
     });
-  } else {
+  } else if (zoneIndex === 5) {
     // ABISSO: Imp alato, Stregone teschio fluttuante, Demone corazzato con ascia
     mkMob('melee', (ctx) => {
       outlinedRect(ctx, 3, 11, 6, 8, '#7E22CE');
@@ -502,11 +502,127 @@ export function ensureZoneSprites32(scene: Phaser.Scene, zoneIndex: number): voi
       outlinedRect(ctx, 25, 5, 4, 20, '#E2E8F0');
       outlinedRect(ctx, 22, 6, 7, 7, '#F43F5E');
     });
+  } else if (zoneIndex === 6) {
+    // ZONA 7 — REGNO DEI LAMA: 3 Lama 32x32 unici (Ariete bianco, Sputatore poncho fucsia, Imperiale dorato)!
+    mkMob('melee', (ctx) => {
+      // Lama Ariete: collo lungo, orecchie da lama, corpo lanoso bianco, elmetto bronzo
+      outlinedRect(ctx, 9, 15, 16, 10, '#F8FAFC');
+      px(ctx, 11, 24, 3, 5, '#CBD5E1');
+      px(ctx, 20, 24, 3, 5, '#CBD5E1');
+      // Collo + testa da lama
+      outlinedRect(ctx, 11, 5, 7, 13, '#F8FAFC');
+      px(ctx, 11, 2, 2, 4, '#E2E8F0'); // orecchio sx
+      px(ctx, 16, 2, 2, 4, '#E2E8F0'); // orecchio dx
+      px(ctx, 9, 8, 4, 3, '#FEF3C7'); // muso
+      px(ctx, 13, 7, 2, 2, '#0F172A'); // occhio
+      // Sella Inca colorata
+      px(ctx, 14, 16, 8, 5, '#EC4899');
+      px(ctx, 16, 17, 4, 3, '#FACC15');
+    });
+    mkMob('ranged', (ctx) => {
+      // Lama Sputatore: lana nocciola, poncho magenta-ciano, bolla di sputo al plasma!
+      outlinedRect(ctx, 9, 15, 16, 10, '#D97706');
+      px(ctx, 11, 24, 3, 5, '#92400E');
+      px(ctx, 20, 24, 3, 5, '#92400E');
+      outlinedRect(ctx, 11, 5, 7, 13, '#F59E0B');
+      px(ctx, 11, 2, 2, 4, '#B45309');
+      px(ctx, 16, 2, 2, 4, '#B45309');
+      px(ctx, 8, 8, 4, 3, '#FEF3C7');
+      px(ctx, 13, 7, 2, 2, '#06B6D4'); // occhio ciano
+      // Poncho andino
+      outlinedRect(ctx, 12, 15, 11, 7, '#BE185D');
+      px(ctx, 14, 17, 7, 3, '#22D3EE');
+      // Sfera di sputo plasma davanti al muso
+      outlinedRect(ctx, 4, 7, 4, 4, '#22D3EE');
+    });
+    mkMob('heavy', (ctx) => {
+      // Lama Imperiale: alpaca corazzato d'oro e cremisi con corna reali
+      outlinedRect(ctx, 7, 13, 19, 12, '#7F1D1D');
+      px(ctx, 10, 15, 13, 7, '#F59E0B');
+      px(ctx, 9, 24, 4, 5, '#450A0A');
+      px(ctx, 20, 24, 4, 5, '#450A0A');
+      outlinedRect(ctx, 10, 4, 9, 12, '#FEF08A');
+      px(ctx, 9, 1, 3, 4, '#F59E0B');
+      px(ctx, 17, 1, 3, 4, '#F59E0B');
+      px(ctx, 12, 7, 2, 2, '#F43F5E');
+      px(ctx, 16, 7, 2, 2, '#F43F5E');
+      outlinedRect(ctx, 13, 14, 9, 6, '#EC4899');
+    });
   }
 
-  // 6 BOSS COMPLETAMENTE UNICI!
+  // BOSS UNICI PER OGNI ZONA!
   const bossKey = `boss-z${zoneIndex}`;
   if (scene.textures.exists(bossKey)) return;
+
+  if (zoneIndex === 6) {
+    // XENOBLOOD (Lv. 1M — 64x64): Colosso Lama Cosmico cremisi & ciano Xeno con corna giganti e doppio plasma!
+    const [c, ctx] = makeCanvas(64, 64);
+    px(ctx, 10, 56, 44, 6, 'rgba(244,63,94,0.45)');
+    // Aura XenoBlood
+    px(ctx, 14, 4, 36, 3, '#06B6D4');
+    // Corpo lanoso gigante da Lama Imperiale cremisi-nero
+    outlinedRect(ctx, 12, 28, 40, 22, '#4C0519');
+    px(ctx, 16, 31, 32, 16, '#9F1239');
+    // Poncho reale Xeno-Sangue con rune ciano
+    outlinedRect(ctx, 20, 30, 24, 16, '#090D16');
+    px(ctx, 24, 33, 16, 10, '#F43F5E');
+    px(ctx, 28, 35, 8, 6, '#06B6D4');
+    // 4 zampe possenti con zoccoli Xeno
+    outlinedRect(ctx, 15, 48, 7, 10, '#881337');
+    px(ctx, 15, 55, 7, 3, '#06B6D4');
+    outlinedRect(ctx, 42, 48, 7, 10, '#881337');
+    px(ctx, 42, 55, 7, 3, '#06B6D4');
+    // Collo lunghissimo da Lama + testa sovrana
+    outlinedRect(ctx, 22, 10, 20, 22, '#BE123C');
+    px(ctx, 25, 13, 14, 16, '#F43F5E');
+    // Orecchie lunghe da Lama + Corna Xeno ciano
+    outlinedRect(ctx, 18, 2, 5, 12, '#9F1239');
+    outlinedRect(ctx, 41, 2, 5, 12, '#9F1239');
+    outlinedRect(ctx, 11, 5, 6, 8, '#06B6D4');
+    outlinedRect(ctx, 47, 5, 6, 8, '#06B6D4');
+    // Occhi Xeno ardenti + muso
+    px(ctx, 25, 15, 5, 4, '#06B6D4');
+    px(ctx, 34, 15, 5, 4, '#06B6D4');
+    px(ctx, 27, 21, 10, 4, '#FFE4E6');
+    px(ctx, 30, 22, 4, 2, '#090D16');
+    // Lame di sangue laterali
+    outlinedRect(ctx, 4, 18, 6, 28, '#F43F5E');
+    px(ctx, 6, 20, 2, 24, '#67E8F9');
+    outlinedRect(ctx, 54, 18, 6, 28, '#F43F5E');
+    px(ctx, 56, 20, 2, 24, '#67E8F9');
+    scene.textures.addCanvas(bossKey, c);
+
+    // MINI-BOSS SEGRETO LATERALE "EDO" (Lv. 1B — 48x48, compare solo per utente 'edo'!)
+    if (!scene.textures.exists('boss-edo')) {
+      const [ec, ectx] = makeCanvas(48, 48);
+      px(ectx, 10, 42, 28, 5, 'rgba(250,204,21,0.45)');
+      // Mantello cosmico oro & indaco
+      outlinedRect(ectx, 9, 17, 30, 24, '#1E1B4B');
+      px(ectx, 13, 20, 22, 18, '#312E81');
+      // Petto dorato con simbolo EDO ciano
+      outlinedRect(ectx, 16, 22, 16, 13, '#F59E0B');
+      px(ectx, 19, 25, 10, 7, '#090D16');
+      px(ectx, 21, 27, 6, 3, '#06B6D4');
+      // Testa + Corona Suprema d'oro + Occhiali da sole neon!
+      outlinedRect(ectx, 15, 7, 18, 12, '#FDE68A');
+      outlinedRect(ectx, 14, 2, 20, 6, '#FACC15');
+      px(ectx, 17, 0, 3, 3, '#06B6D4');
+      px(ectx, 23, 0, 3, 4, '#FFFFFF');
+      px(ectx, 29, 0, 3, 3, '#06B6D4');
+      // Occhiali neon cyber
+      px(ectx, 16, 11, 7, 4, '#090D16');
+      px(ectx, 25, 11, 7, 4, '#090D16');
+      px(ectx, 18, 12, 4, 2, '#06B6D4');
+      px(ectx, 27, 12, 4, 2, '#06B6D4');
+      // Doppie spade laser oro/ciano
+      outlinedRect(ectx, 3, 6, 4, 32, '#FACC15');
+      px(ectx, 4, 8, 2, 28, '#FEF9C3');
+      outlinedRect(ectx, 41, 6, 4, 32, '#06B6D4');
+      px(ectx, 42, 8, 2, 28, '#E0F2FE');
+      scene.textures.addCanvas('boss-edo', ec);
+    }
+    return;
+  }
 
   if (zoneIndex === 5) {
     // IL RE DEI DEMONI (64x64!) — Sovrano abissale alato con corona d'oro e falce cremisi

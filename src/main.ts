@@ -629,7 +629,8 @@ function updateLiveHud(snap: HudSnapshot): void {
     if (snap.bossName) {
       bossWrap.hidden = false;
       bossFill.style.width = `${Math.max(0, Math.round((snap.bossHp / Math.max(1, snap.bossMaxHp)) * 100))}%`;
-      bossText.textContent = `👑 ${snap.bossName} (Lv.${snap.bossLevel}) · ${formatNum(snap.bossHp)}/${formatNum(snap.bossMaxHp)}`;
+      const lvLabel = snap.bossLevelLabel || `Lv.${formatNum(snap.bossLevel)}`;
+      bossText.textContent = `👑 ${snap.bossName} (${lvLabel}) · ${formatNum(snap.bossHp)}/${formatNum(snap.bossMaxHp)}`;
     } else if (snap.bossRespawnSec > 0) {
       bossWrap.hidden = false;
       bossFill.style.width = '0%';
@@ -725,32 +726,79 @@ function mountPhaserOpenWorld(initialZoneIdx: number): void {
         updateWorldStaticHud();
         return true;
       },
-      onBossDefeated: (zIdx, isSuperBoss) => {
+      onBossDefeated: (zIdx, bossKind) => {
         const char = getActiveCharacter(account)!;
         const zone = ZONES[zIdx];
 
-        if (isSuperBoss) {
+        if (bossKind === 'miniboss_edo') {
+          const isFirstEdo = (char.edoDefeats || 0) === 0;
+          char.edoDefeats = (char.edoDefeats || 0) + 1;
+          saveAccount(account!);
+          if (isFirstEdo) {
+            showOverlay(`
+              <h3 class="pixel-title" style="margin:0;font-size:0.84rem;color:#FACC15;">🕶️👑 EDO (Lv.1B) SCONFITTO!</h3>
+              <p style="margin:0;font-size:0.84rem;color:#CBD5E1;line-height:1.48;">
+                Assurdo!! Hai sconfitto il mini-boss segreto <strong>EDO (Lv. 1B)</strong> nell’Alcova del Regno dei Lama!
+              </p>
+              <div class="dialogue-box" style="border-left-color:#FACC15;">
+                <strong>🏆 Easter Egg Completato · 4 drop XENO garantiti al 100% · Respawn ogni 60s</strong>
+              </div>
+              <button class="btn btn-gold btn-block" id="btn-edo-ok">Leggendario 🕶️</button>
+            `);
+            document.getElementById('btn-edo-ok')?.addEventListener('click', () => {
+              closeOverlay();
+            });
+          } else {
+            toast(`🕶️ EDO Lv.1B sconfitto (#${char.edoDefeats})! Respawna tra 60s.`, '#FACC15');
+          }
+          return;
+        }
+
+        if (bossKind === 'superboss') {
           const isFirstSuper = (char.superDemonKingDefeats || 0) === 0;
           char.superDemonKingDefeats = (char.superDemonKingDefeats || 0) + 1;
           saveAccount(account!);
           if (isFirstSuper) {
-            dungeonScene?.setPaused(true);
             showOverlay(`
               <h3 class="pixel-title" style="margin:0;font-size:0.84rem;color:#67E8F9;">⚡ SUPER RE DEI DEMONI SCONFITTO!</h3>
               <p style="margin:0;font-size:0.84rem;color:#CBD5E1;line-height:1.48;">
-                Impresa leggendaria! ${esc(char.name)} ha abbattuto il <strong>Super Re dei Demoni (Lv. 1000)</strong> nella Stanza Segreta!
+                Impresa leggendaria! ${esc(char.name)} ha abbattuto il <strong>Super Re dei Demoni (Lv. 1000)</strong>!
               </p>
-              <div class="dialogue-box" style="border-left-color:#06B6D4;">
-                <strong>🏆 Titolo Segreto ottenuto · 3 drop garantiti Mitico/Xeno · Respawn ogni 60s</strong>
+              <div class="dialogue-box" style="border-left-color:#EC4899;">
+                <strong>🦙 NUOVA ZONA SBLOCCATA: REGNO DEI LAMA!</strong><br/>
+                Attraversa il Portale Nord in fondo alla Stanza Segreta (o usa la Mappa) per sfidare <strong style="color:#F472B6;">XenoBlood (Lv. 1M)</strong>!
               </div>
-              <button class="btn btn-xeno btn-block" id="btn-super-ok">Continua nell’Abisso</button>
+              <button class="btn btn-xeno btn-block" id="btn-super-ok">Continua ↑</button>
             `);
             document.getElementById('btn-super-ok')?.addEventListener('click', () => {
               closeOverlay();
-              dungeonScene?.setPaused(false);
             });
           } else {
             toast(`🔥 Super Re dei Demoni sconfitto (#${char.superDemonKingDefeats})! Respawna tra 60s.`, '#06B6D4');
+          }
+          return;
+        }
+
+        if (zIdx === 6) {
+          const isFirstXb = (char.xenoBloodDefeats || 0) === 0;
+          char.xenoBloodDefeats = (char.xenoBloodDefeats || 0) + 1;
+          saveAccount(account!);
+          if (isFirstXb) {
+            showOverlay(`
+              <h3 class="pixel-title" style="margin:0;font-size:0.84rem;color:#F472B6;">🦙👑 XENOBLOOD (Lv.1M) SCONFITTO!</h3>
+              <p style="margin:0;font-size:0.84rem;color:#CBD5E1;line-height:1.48;">
+                ${esc(char.name)} ha domato il Sovrano Supremo del <strong>Regno dei Lama</strong>!
+              </p>
+              <div class="dialogue-box" style="border-left-color:#EC4899;">
+                <strong>🏆 Vello XenoBlood ottenuto · 4 drop Mitico/Xeno (60% Xeno!) · Respawn ogni 60s</strong>
+              </div>
+              <button class="btn btn-gold btn-block" id="btn-xb-ok">Continua nel Regno dei Lama 🦙</button>
+            `);
+            document.getElementById('btn-xb-ok')?.addEventListener('click', () => {
+              closeOverlay();
+            });
+          } else {
+            toast(`🦙 XenoBlood Lv.1M sconfitto (#${char.xenoBloodDefeats})! Respawna tra 60s.`, '#EC4899');
           }
           return;
         }
@@ -1062,16 +1110,22 @@ function renderTravelDrawer(container: HTMLElement, char: CharacterSave): void {
     </div>
 
     <div class="zone-list">
-      ${ZONES.map((z) => {
-        const isFinal = z.index === 5;
-        const unlocked =
-          z.index === 0
-            ? true
-            : isFinal
-              ? char.clearedSeals.length >= 5
-              : char.clearedSeals.includes(z.index - 1);
-        const isHere = curZ === z.index;
-        const hasSeal = char.clearedSeals.includes(z.index);
+      ${ZONES.filter((z) => z.index < 6 || (char.superDemonKingDefeats || 0) >= 1)
+        .map((z) => {
+          const isLama = z.index === 6;
+          const isFinal = z.index === 5;
+          const unlocked =
+            z.index === 0
+              ? true
+              : isLama
+                ? (char.superDemonKingDefeats || 0) >= 1
+                : isFinal
+                  ? char.clearedSeals.length >= 5
+                  : char.clearedSeals.includes(z.index - 1);
+          const isHere = curZ === z.index;
+          const hasSeal = isLama
+            ? (char.xenoBloodDefeats || 0) > 0
+            : char.clearedSeals.includes(z.index);
         return `
           <div class="zone-card ${!unlocked ? 'is-locked' : ''}" style="border-left:4px solid ${z.ambientHex};padding:11px;">
             <div class="zone-head">

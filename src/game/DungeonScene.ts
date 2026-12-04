@@ -34,6 +34,7 @@ export interface HudSnapshot {
   zoneLevelRange: string;
   bossName: string | null;
   bossLevel: number;
+  bossLevelLabel?: string;
   bossHp: number;
   bossMaxHp: number;
   bossRespawnSec: number;
@@ -53,7 +54,7 @@ export interface DungeonCallbacks {
   onKillReward: (xp: number, gold: number, isBoss: boolean) => void;
   onItemPicked: (item: ItemInstance) => void;
   onPotionUsed: () => boolean;
-  onBossDefeated: (zoneIdx: number, isSuperBoss: boolean) => void;
+  onBossDefeated: (zoneIdx: number, bossKind: 'boss' | 'superboss' | 'miniboss_edo') => void;
   onPortalTravel: (targetZoneIdx: number) => void;
   onSignpostRead: (zoneIdx: number) => void;
   onPlayerDefeated: () => void;
@@ -71,11 +72,12 @@ interface EnemyEntity {
   hpBarBg: Phaser.GameObjects.Rectangle;
   hpBarFill: Phaser.GameObjects.Rectangle;
   lvlText: Phaser.GameObjects.Text;
-  kind: 'melee' | 'ranged' | 'heavy' | 'boss' | 'superboss';
+  kind: 'melee' | 'ranged' | 'heavy' | 'boss' | 'superboss' | 'miniboss_edo';
   campId: string | null;
   homeX: number;
   homeY: number;
   level: number;
+  levelLabel?: string;
   name: string;
   hp: number;
   maxHp: number;
@@ -123,6 +125,7 @@ const ZONE_PALETTES = [
   { floor: '#111A29', path: '#1E293B', wall: '#0F172A', wallTop: '#334155', hazard: '#08101C', hazardHi: '#06B6D4', accent: '#06B6D4' },
   { floor: '#281414', path: '#443232', wall: '#450A0A', wallTop: '#7F1D1D', hazard: '#B91C1C', hazardHi: '#FACC15', accent: '#EF4444' },
   { floor: '#1A0F24', path: '#2E1A42', wall: '#2E1065', wallTop: '#581C87', hazard: '#09040E', hazardHi: '#F43F5E', accent: '#F43F5E' },
+  { floor: '#263826', path: '#7C4A1D', wall: '#5C2D0C', wallTop: '#D97706', hazard: '#0E7490', hazardHi: '#22D3EE', accent: '#EC4899' },
 ];
 
 const BOSS_RESPAWN_MS = 45000;
@@ -148,6 +151,8 @@ export class DungeonScene extends Phaser.Scene {
   private bossAltarText: Phaser.GameObjects.Text | null = null;
   private superBossRespawnAt = 0;
   private superBossAltarText: Phaser.GameObjects.Text | null = null;
+  private edoBossRespawnAt = 0;
+  private edoBossAltarText: Phaser.GameObjects.Text | null = null;
   private secretRoomOpen = false;
   private secretGateSolidSprites: Phaser.Physics.Arcade.Sprite[] = [];
   private secretGateWallSprites: Phaser.Physics.Arcade.Sprite[] = [];
@@ -276,6 +281,8 @@ export class DungeonScene extends Phaser.Scene {
     this.secretGateWallSprites = [];
     this.superBossRespawnAt = 0;
     this.superBossAltarText = null;
+    this.edoBossRespawnAt = 0;
+    this.edoBossAltarText = null;
 
     // Se la stanza segreta è già sbloccata per questo personaggio, apri subito il varco nel muro!
     if (this.layout.secretRoom && this.secretRoomOpen) {
@@ -385,6 +392,9 @@ export class DungeonScene extends Phaser.Scene {
     if (this.layout.secretRoom && this.secretRoomOpen) {
       this.spawnSuperDemonBoss(zone);
     }
+    if (this.layout.lateralMiniBoss && this.isEdoUser()) {
+      this.spawnEdoMiniBoss(zone);
+    }
 
     // Camera (nasconde la Stanza Segreta sopra riga 12 finché non viene sbloccata!)
     if (this.layout.secretRoom && !this.secretRoomOpen) {
@@ -482,9 +492,20 @@ export class DungeonScene extends Phaser.Scene {
       .setDepth(4);
   }
 
+  private isEdoUser(): boolean {
+    if (!this.layout.lateralMiniBoss || !this.cb) return false;
+    const target = this.layout.lateralMiniBoss.onlyForUsernameLower.toLowerCase();
+    const accName = this.cb.getAccount().accountName.trim().toLowerCase();
+    const charName = this.cb.getCharacter().name.trim().toLowerCase();
+    return accName === target || charName === target;
+  }
+
   private isNextPortalUnlocked(char: CharacterSave): boolean {
     if (!this.layout.nextPortal) return false;
     const nextIdx = this.zoneIdx + 1;
+    if (nextIdx === 6) {
+      return (char.superDemonKingDefeats || 0) >= 1;
+    }
     if (nextIdx === 5) {
       return char.clearedSeals.length >= 5;
     }
@@ -546,11 +567,12 @@ export class DungeonScene extends Phaser.Scene {
         .sprite(nx, ny, open ? 'portal-open' : 'portal-locked')
         .setScale(1.15)
         .setDepth(6);
+      const lockedBossLabel = this.zoneIdx === 5 ? 'Super Re dei Demoni' : zone.bossName;
       this.nextPortalLabel = this.add
         .text(
           nx,
           ny - 24,
-          open ? `→ ${ZONES[this.zoneIdx + 1].name}` : `🔒 Batti ${zone.bossName}`,
+          open ? `→ ${ZONES[this.zoneIdx + 1].name}` : `🔒 Batti ${lockedBossLabel}`,
           {
             fontFamily: 'Plus Jakarta Sans, sans-serif',
             fontSize: '10px',
@@ -604,6 +626,36 @@ export class DungeonScene extends Phaser.Scene {
           fontSize: '10px',
           fontStyle: 'bold',
           color: '#67E8F9',
+          stroke: '#070B14',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5)
+        .setDepth(7);
+    }
+
+    // Alcova Laterale Mini-Boss EDO (Lv. 1B) — visibile SOLO se l'utente è "edo" (lowercase)!
+    if (this.layout.lateralMiniBoss && this.isEdoUser()) {
+      const ex = this.layout.lateralMiniBoss.tx * TILE_SIZE + 16;
+      const ey = this.layout.lateralMiniBoss.ty * TILE_SIZE + 16;
+      const eRing = this.add.circle(ex, ey, 62, 0xfacc15, 0.08).setDepth(3);
+      eRing.setStrokeStyle(2, 0xfacc15, 0.55);
+      this.edoBossAltarText = this.add
+        .text(ex, ey, '', {
+          fontFamily: 'JetBrains Mono, monospace',
+          fontSize: '10px',
+          fontStyle: 'bold',
+          color: '#FDE047',
+          stroke: '#070B14',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5)
+        .setDepth(7);
+      this.add
+        .text(ex, (this.layout.lateralMiniBoss.ty - 3) * TILE_SIZE + 8, '🕶️ ALCOVA DI EDO', {
+          fontFamily: 'JetBrains Mono, monospace',
+          fontSize: '9px',
+          fontStyle: 'bold',
+          color: '#FDE047',
           stroke: '#070B14',
           strokeThickness: 3,
         })
@@ -671,9 +723,10 @@ export class DungeonScene extends Phaser.Scene {
   private refreshPortalVisuals(): void {
     if (!this.nextPortalSprite || !this.nextPortalLabel) return;
     const open = this.isNextPortalUnlocked(this.cb.getCharacter());
+    const lockedBossLabel = this.zoneIdx === 5 ? 'Super Re dei Demoni' : ZONES[this.zoneIdx].bossName;
     this.nextPortalSprite.setTexture(open ? 'portal-open' : 'portal-locked');
     this.nextPortalLabel.setText(
-      open ? `→ ${ZONES[this.zoneIdx + 1].name}` : `🔒 Batti ${ZONES[this.zoneIdx].bossName}`
+      open ? `→ ${ZONES[this.zoneIdx + 1].name}` : `🔒 Batti ${lockedBossLabel}`
     );
     this.nextPortalLabel.setColor(open ? '#4ADE80' : '#FDA4AF');
   }
@@ -704,7 +757,8 @@ export class DungeonScene extends Phaser.Scene {
   private spawnCampMobs(zone: ZoneDef, camp: MobCampDef): void {
     const cx = camp.tx * TILE_SIZE + 16;
     const cy = camp.ty * TILE_SIZE + 16;
-    const mobLevel = Math.min(100, zone.baseEnemyLevel + camp.levelOffset);
+    const rawMobLv = zone.baseEnemyLevel + camp.levelOffset;
+    const mobLevel = zone.index < 6 ? Math.min(100, rawMobLv) : rawMobLv;
 
     camp.mobs.forEach((kind, idx) => {
       const ang = (idx * Math.PI * 2) / camp.mobs.length + 0.4;
@@ -728,71 +782,127 @@ export class DungeonScene extends Phaser.Scene {
     this.spawnEnemy(zone, 'superboss', bx, by, this.layout.secretRoom.bossLevel, null);
   }
 
+  private spawnEdoMiniBoss(zone: ZoneDef): void {
+    if (!this.layout.lateralMiniBoss || !this.isEdoUser()) return;
+    if (this.enemies.some((e) => e.kind === 'miniboss_edo')) return;
+    const ex = this.layout.lateralMiniBoss.tx * TILE_SIZE + 16;
+    const ey = this.layout.lateralMiniBoss.ty * TILE_SIZE + 16;
+    this.spawnEnemy(zone, 'miniboss_edo', ex, ey, this.layout.lateralMiniBoss.level, null);
+  }
+
   private spawnEnemy(
     zone: ZoneDef,
-    kind: 'melee' | 'ranged' | 'heavy' | 'boss' | 'superboss',
+    kind: 'melee' | 'ranged' | 'heavy' | 'boss' | 'superboss' | 'miniboss_edo',
     x: number,
     y: number,
     enemyLevel: number,
     campId: string | null
   ): void {
     const char = this.cb.getCharacter();
-    const isAnyBoss = kind === 'boss' || kind === 'superboss';
+    const isAnyBoss = kind === 'boss' || kind === 'superboss' || kind === 'miniboss_edo';
+    const isXenoBlood = kind === 'boss' && zone.index === 6;
     const key =
-      kind === 'superboss'
-        ? 'boss-super-demon'
-        : kind === 'boss'
-          ? `boss-z${zone.index}`
-          : `mob-z${zone.index}-${kind}`;
+      kind === 'miniboss_edo'
+        ? 'boss-edo'
+        : kind === 'superboss'
+          ? 'boss-super-demon'
+          : kind === 'boss'
+            ? `boss-z${zone.index}`
+            : `mob-z${zone.index}-${kind}`;
     const sprite = this.enemyGroup.create(x, y, key) as Phaser.Physics.Arcade.Sprite;
     const scale =
-      kind === 'superboss'
+      kind === 'superboss' || isXenoBlood
         ? 1.55
-        : kind === 'boss'
-          ? zone.index === 5
-            ? 1.3
-            : 1.35
-          : kind === 'heavy'
-            ? 1.32
-            : 1.18;
+        : kind === 'miniboss_edo'
+          ? 1.4
+          : kind === 'boss'
+            ? zone.index === 5
+              ? 1.3
+              : 1.35
+            : kind === 'heavy'
+              ? 1.32
+              : 1.18;
     sprite.setScale(scale);
     sprite.setCollideWorldBounds(true);
     sprite.setDepth(isAnyBoss ? 11 : 9);
 
-    // Scaling impegnativo calibrato su Liv. 1 -> 100 (+ Super Re dei Demoni Lv. 1000) + x2 ogni 10 prestigi!
+    // Scaling impegnativo calibrato su Liv. 1 -> 100, Super Re Lv.1000, XenoBlood Lv.1M ed EDO Lv.1B + x2 ogni 10 prestigi!
     const tierMult = this.stats.enemyTierMult;
-    const lvlScale = 1 + (enemyLevel - 1) * 0.24 + Math.pow(enemyLevel, 1.48) * 0.045;
+    const cappedLv = Math.min(2500, enemyLevel);
+    const lvlScale = 1 + (cappedLv - 1) * 0.24 + Math.pow(cappedLv, 1.48) * 0.045;
     const zoneScale = 1 + zone.index * 0.45;
     const power = lvlScale * zoneScale * tierMult;
 
     const baseHp = kind === 'superboss' ? 620 : kind === 'boss' ? 420 : kind === 'heavy' ? 115 : kind === 'ranged' ? 62 : 78;
     const baseAtk = kind === 'superboss' ? 32 : kind === 'boss' ? 25 : kind === 'heavy' ? 18 : kind === 'ranged' ? 14 : 13;
-    const baseSpd = kind === 'superboss' ? 118 : kind === 'boss' ? 102 : kind === 'heavy' ? 76 : kind === 'ranged' ? 86 : 108;
+    const baseSpd = kind === 'miniboss_edo' ? 128 : isXenoBlood || kind === 'superboss' ? 120 : kind === 'boss' ? 102 : kind === 'heavy' ? 76 : kind === 'ranged' ? 86 : 108;
 
-    const maxHp = Math.round(baseHp * power);
-    const atk = Math.round(baseAtk * Math.pow(lvlScale * zoneScale, 0.84) * tierMult);
+    let maxHp = Math.round(baseHp * power);
+    let atk = Math.round(baseAtk * Math.pow(lvlScale * zoneScale, 0.84) * tierMult);
 
-    const barW = kind === 'superboss' ? 92 : kind === 'boss' ? 74 : 36;
+    if (isXenoBlood) {
+      maxHp = Math.round(140_000_000 * tierMult);
+      atk = Math.round(180_000 * tierMult);
+    } else if (kind === 'miniboss_edo') {
+      maxHp = Math.round(1_500_000_000 * tierMult);
+      atk = Math.round(650_000 * tierMult);
+    }
+
+    const barW = isXenoBlood || kind === 'superboss' ? 92 : kind === 'miniboss_edo' ? 82 : kind === 'boss' ? 74 : 36;
     const hpBarBg = this.add.rectangle(x, y - 26, barW, 5, 0x090d16).setDepth(16);
     const hpBarFill = this.add
-      .rectangle(x - barW / 2, y - 26, barW, 5, kind === 'superboss' ? 0x06b6d4 : kind === 'boss' ? 0xf43f5e : 0xef4444)
+      .rectangle(
+        x - barW / 2,
+        y - 26,
+        barW,
+        5,
+        kind === 'miniboss_edo'
+          ? 0xfacc15
+          : isXenoBlood
+            ? 0xec4899
+            : kind === 'superboss'
+              ? 0x06b6d4
+              : kind === 'boss'
+                ? 0xf43f5e
+                : 0xef4444
+      )
       .setOrigin(0, 0.5)
       .setDepth(17);
+
+    const levelLabel =
+      kind === 'miniboss_edo'
+        ? 'Lv.1B'
+        : isXenoBlood
+          ? 'Lv.1M'
+          : `Lv.${formatNum(enemyLevel)}`;
 
     const lvlText = this.add
       .text(
         x,
         y - 34,
-        kind === 'superboss'
-          ? `🔥👑 Lv.${enemyLevel}`
-          : kind === 'boss'
-            ? `👑 Lv.${enemyLevel}`
-            : `Lv.${enemyLevel}`,
+        kind === 'miniboss_edo'
+          ? `🕶️ EDO ${levelLabel}`
+          : isXenoBlood
+            ? `🦙👑 ${levelLabel}`
+            : kind === 'superboss'
+              ? `🔥👑 ${levelLabel}`
+              : kind === 'boss'
+                ? `👑 ${levelLabel}`
+                : levelLabel,
         {
           fontFamily: 'JetBrains Mono, monospace',
-          fontSize: kind === 'superboss' ? '10px' : '9px',
+          fontSize: isAnyBoss ? '10px' : '9px',
           fontStyle: 'bold',
-          color: kind === 'superboss' ? '#67E8F9' : kind === 'boss' ? '#FDE047' : '#CBD5E1',
+          color:
+            kind === 'miniboss_edo'
+              ? '#FDE047'
+              : isXenoBlood
+                ? '#F472B6'
+                : kind === 'superboss'
+                  ? '#67E8F9'
+                  : kind === 'boss'
+                    ? '#FDE047'
+                    : '#CBD5E1',
           stroke: '#070B14',
           strokeThickness: 3,
         }
@@ -801,23 +911,35 @@ export class DungeonScene extends Phaser.Scene {
       .setDepth(18);
 
     const name =
-      kind === 'superboss'
-        ? 'SUPER RE DEI DEMONI'
-        : kind === 'boss'
-          ? zone.bossName
-          : kind === 'melee'
-            ? zone.enemyNames[0]
-            : kind === 'ranged'
-              ? zone.enemyNames[1]
-              : zone.enemyNames[2];
+      kind === 'miniboss_edo'
+        ? this.layout.lateralMiniBoss?.name || 'EDO'
+        : kind === 'superboss'
+          ? 'SUPER RE DEI DEMONI'
+          : kind === 'boss'
+            ? zone.bossName
+            : kind === 'melee'
+              ? zone.enemyNames[0]
+              : kind === 'ranged'
+                ? zone.enemyNames[1]
+                : zone.enemyNames[2];
 
     const prestigeXpBoost = 1 + char.prestige * 0.24 + Math.floor(char.prestige / 10) * 0.65;
-    const baseXp = kind === 'superboss' ? 1800 : kind === 'boss' ? 280 : kind === 'heavy' ? 68 : 42;
-    const xpReward = Math.round(baseXp * (1 + Math.min(250, enemyLevel) * 0.14) * prestigeXpBoost);
-    const goldReward = Math.round(
-      (kind === 'superboss' ? 950 : kind === 'boss' ? 120 : kind === 'heavy' ? 24 : 14) *
-        (1 + Math.min(250, enemyLevel) * 0.08 + char.prestige * 0.12)
-    );
+    let xpReward: number;
+    let goldReward: number;
+    if (kind === 'miniboss_edo') {
+      xpReward = Math.round(280_000 * prestigeXpBoost);
+      goldReward = Math.round(150_000 * (1 + char.prestige * 0.22));
+    } else if (isXenoBlood) {
+      xpReward = Math.round(65_000 * prestigeXpBoost);
+      goldReward = Math.round(35_000 * (1 + char.prestige * 0.18));
+    } else {
+      const baseXp = kind === 'superboss' ? 1800 : kind === 'boss' ? 280 : kind === 'heavy' ? 68 : 42;
+      xpReward = Math.round(baseXp * (1 + Math.min(250, enemyLevel) * 0.14) * prestigeXpBoost);
+      goldReward = Math.round(
+        (kind === 'superboss' ? 950 : kind === 'boss' ? 120 : kind === 'heavy' ? 24 : 14) *
+          (1 + Math.min(250, enemyLevel) * 0.08 + char.prestige * 0.12)
+      );
+    }
 
     const entity: EnemyEntity = {
       sprite,
@@ -829,6 +951,7 @@ export class DungeonScene extends Phaser.Scene {
       homeX: x,
       homeY: y,
       level: enemyLevel,
+      levelLabel,
       name,
       hp: maxHp,
       maxHp,
@@ -1078,6 +1201,29 @@ export class DungeonScene extends Phaser.Scene {
         }
       } else {
         this.superBossAltarText?.setText('');
+      }
+    }
+
+    // Respawn Mini-Boss laterale EDO (solo per utente 'edo')
+    if (this.layout.lateralMiniBoss && this.isEdoUser()) {
+      if (this.edoBossRespawnAt > 0) {
+        const rem = Math.ceil((this.edoBossRespawnAt - time) / 1000);
+        if (rem > 0) {
+          this.edoBossAltarText?.setText(`🕶️ EDO\nRespawn: ${rem}s`);
+        } else {
+          this.edoBossRespawnAt = 0;
+          this.edoBossAltarText?.setText('');
+          this.spawnEdoMiniBoss(zone);
+          this.spawnFloatingText(
+            this.layout.lateralMiniBoss.tx * TILE_SIZE + 16,
+            this.layout.lateralMiniBoss.ty * TILE_SIZE - 12,
+            '🕶️ EDO È TORNATO!',
+            '#FDE047',
+            13
+          );
+        }
+      } else {
+        this.edoBossAltarText?.setText('');
       }
     }
 
@@ -1381,9 +1527,9 @@ export class DungeonScene extends Phaser.Scene {
 
       const distToPlayer = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, this.player.x, this.player.y);
       const distToHome = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, e.homeX, e.homeY);
-      const isBossLike = e.kind === 'boss' || e.kind === 'superboss';
-      const aggroRadius = e.kind === 'superboss' ? 340 : e.kind === 'boss' ? 300 : 230;
-      const leashRadius = e.kind === 'superboss' ? 350 : e.kind === 'boss' ? 340 : 310;
+      const isBossLike = e.kind === 'boss' || e.kind === 'superboss' || e.kind === 'miniboss_edo';
+      const aggroRadius = e.kind === 'superboss' || e.kind === 'miniboss_edo' ? 320 : e.kind === 'boss' ? 300 : 230;
+      const leashRadius = e.kind === 'miniboss_edo' ? 250 : e.kind === 'superboss' ? 350 : e.kind === 'boss' ? 340 : 310;
 
       // Ritorna al campo se player è nel Santuario o troppo lontano
       if (playerInSanctuary || (distToPlayer > aggroRadius && distToHome > 24) || distToHome > leashRadius) {
@@ -1428,7 +1574,12 @@ export class DungeonScene extends Phaser.Scene {
         e.sprite.setVelocity(0, 0);
       }
 
-      const offY = e.kind === 'superboss' ? 54 : e.kind === 'boss' ? 42 : 24;
+      const offY =
+        e.kind === 'superboss' || (e.kind === 'boss' && this.zoneIdx === 6)
+          ? 54
+          : e.kind === 'boss' || e.kind === 'miniboss_edo'
+            ? 42
+            : 24;
       e.hpBarBg.setPosition(e.sprite.x, e.sprite.y - offY);
       const bw = e.hpBarBg.width;
       e.hpBarFill.setPosition(e.sprite.x - bw / 2, e.sprite.y - offY);
@@ -1459,6 +1610,80 @@ export class DungeonScene extends Phaser.Scene {
     if (dist < 42) this.damagePlayer(e.atk, e.level, time);
 
     if (time < e.nextSpecialAt) return;
+
+    if (e.kind === 'miniboss_edo') {
+      // MINI-BOSS SEGRETO LATERALE — EDO (Lv. 1B — solo utente 'edo'!)
+      if (!e.phase3 && e.hp < e.maxHp * 0.35) {
+        e.phase3 = true;
+        e.sprite.setTint(0xfef08a);
+        this.cameras.main.shake(260, 0.012);
+        this.spawnFloatingText(e.sprite.x, e.sprite.y - 52, '🕶️ EDO OVERCLOCK!', '#FACC15', 14);
+      }
+      e.nextSpecialAt = time + (e.phase3 ? 1100 : enraged ? 1500 : 1900);
+      e.spiralAngle += 0.52;
+
+      // Glitch-teletrasporto dentro l'Alcova Ovest (tx 3..9, ty 13..19)
+      if (enraged && Math.random() < 0.45) {
+        const tx = Phaser.Math.Clamp(this.player.x + Phaser.Math.Between(-90, 90), 3 * TILE_SIZE, 9 * TILE_SIZE);
+        const ty = Phaser.Math.Clamp(this.player.y + Phaser.Math.Between(-90, 90), 13 * TILE_SIZE, 19 * TILE_SIZE);
+        e.sprite.setPosition(tx, ty);
+      }
+
+      // Croci Matrix oro & ciano
+      const rays = e.phase3 ? 12 : enraged ? 8 : 6;
+      for (let i = 0; i < rays; i++) {
+        const a = e.spiralAngle + (i * Math.PI * 2) / rays;
+        this.fireEnemyProjectile(e.sprite.x, e.sprite.y, a, 290, e.atk, e.level, i % 2 === 0 ? 0xfacc15 : 0x06b6d4);
+      }
+      for (let m = 0; m < (e.phase3 ? 3 : 2); m++) {
+        this.telegraphedCircleBlast(
+          this.player.x + Phaser.Math.Between(-75, 75),
+          this.player.y + Phaser.Math.Between(-75, 75),
+          46,
+          0xfacc15,
+          500,
+          Math.round(e.atk * 1.4),
+          e.level
+        );
+      }
+      return;
+    }
+
+    if (e.kind === 'boss' && this.zoneIdx === 6) {
+      // BOSS SUPREMO ZONA 7 — XENOBLOOD (Lv. 1M, Sovrano Lama Cosmico!)
+      if (!e.phase3 && e.hp < e.maxHp * 0.35) {
+        e.phase3 = true;
+        e.sprite.setTint(0xf472b6);
+        this.cameras.main.shake(300, 0.014);
+        this.spawnFloatingText(e.sprite.x, e.sprite.y - 60, '🦙 FURIA XENOBLOOD!', '#EC4899', 15);
+      }
+      e.nextSpecialAt = time + (e.phase3 ? 1200 : enraged ? 1600 : 2050);
+      e.spiralAngle += 0.44;
+
+      // Carica supersonica Lama + ventaglio di sputi al plasma XenoBlood!
+      if (Math.random() < 0.38) {
+        e.dashUntil = time + 320;
+        e.dashVx = Math.cos(angle) * 350;
+        e.dashVy = Math.sin(angle) * 350;
+      }
+      const fan = e.phase3 ? 4 : enraged ? 3 : 2;
+      for (let i = -fan; i <= fan; i++) {
+        this.fireEnemyProjectile(e.sprite.x, e.sprite.y, angle + i * 0.14, 290, e.atk, e.level, i % 2 === 0 ? 0xf43f5e : 0x06b6d4);
+      }
+      // Meteore di Sangue Xeno
+      for (let m = 0; m < (e.phase3 ? 4 : 2); m++) {
+        this.telegraphedCircleBlast(
+          this.player.x + Phaser.Math.Between(-95, 95),
+          this.player.y + Phaser.Math.Between(-95, 95),
+          52,
+          m % 2 === 0 ? 0xec4899 : 0x06b6d4,
+          520,
+          Math.round(e.atk * 1.45),
+          e.level
+        );
+      }
+      return;
+    }
 
     if (e.kind === 'superboss') {
       // SUPERBOSS SEGRETO — SUPER RE DEI DEMONI (Lv. 1000 — 3 FASI COSMICHE!)
@@ -1719,12 +1944,17 @@ export class DungeonScene extends Phaser.Scene {
     const x = e.sprite.x;
     const y = e.sprite.y;
     const isSuperBoss = e.kind === 'superboss';
-    const isBoss = e.kind === 'boss' || isSuperBoss;
+    const isEdoBoss = e.kind === 'miniboss_edo';
+    const isXenoBlood = e.kind === 'boss' && this.zoneIdx === 6;
+    const isBoss = e.kind === 'boss' || isSuperBoss || isEdoBoss;
 
-    for (let i = 0; i < (isSuperBoss ? 24 : isBoss ? 14 : 6); i++) {
-      const dot = this.add.sprite(x, y, 'px-dot').setTint(isSuperBoss ? 0x06b6d4 : isBoss ? 0xf43f5e : 0xfacc15).setDepth(14);
+    for (let i = 0; i < (isSuperBoss || isXenoBlood || isEdoBoss ? 24 : isBoss ? 14 : 6); i++) {
+      const dot = this.add
+        .sprite(x, y, 'px-dot')
+        .setTint(isEdoBoss ? 0xfacc15 : isXenoBlood ? 0xec4899 : isSuperBoss ? 0x06b6d4 : isBoss ? 0xf43f5e : 0xfacc15)
+        .setDepth(14);
       const a = Math.random() * Math.PI * 2;
-      const dist = Phaser.Math.Between(16, isSuperBoss ? 86 : isBoss ? 62 : 30);
+      const dist = Phaser.Math.Between(16, isSuperBoss || isXenoBlood || isEdoBoss ? 88 : isBoss ? 62 : 30);
       this.tweens.add({
         targets: dot,
         x: x + Math.cos(a) * dist,
@@ -1743,8 +1973,35 @@ export class DungeonScene extends Phaser.Scene {
 
     this.cb.onKillReward(e.xpReward, e.goldReward, isBoss);
 
-    // Drop rate: Super Re dei Demoni garantisce 3 drop Mitico/Xeno (40% Xeno cad.)!
-    if (isSuperBoss) {
+    // Drop rate: EDO -> 4 Xeno garantiti; XenoBlood -> 4 Mitico/Xeno (60% Xeno); Super Re -> 3 Mitico/Xeno (40% Xeno)
+    if (isEdoBoss) {
+      const char = this.cb.getCharacter();
+      for (let d = 0; d < 4; d++) {
+        const item = generateRacialDrop({
+          race: char.race,
+          zoneIndex: 5,
+          charLevel: Math.max(char.level, 100),
+          prestige: char.prestige,
+          isBoss: true,
+          forcedRarity: 'xeno',
+        });
+        this.spawnLootDrop(x + (d - 1.5) * 26, y + (d % 2 === 0 ? -12 : 12), item);
+      }
+    } else if (isXenoBlood) {
+      const char = this.cb.getCharacter();
+      for (let d = 0; d < 4; d++) {
+        const forcedRarity = Math.random() < 0.6 ? 'xeno' : 'mitico';
+        const item = generateRacialDrop({
+          race: char.race,
+          zoneIndex: 5,
+          charLevel: Math.max(char.level, 100),
+          prestige: char.prestige,
+          isBoss: true,
+          forcedRarity,
+        });
+        this.spawnLootDrop(x + (d - 1.5) * 26, y + (d % 2 === 0 ? -12 : 12), item);
+      }
+    } else if (isSuperBoss) {
       const char = this.cb.getCharacter();
       for (let d = 0; d < 3; d++) {
         const forcedRarity = Math.random() < 0.4 ? 'xeno' : 'mitico';
@@ -1765,8 +2022,8 @@ export class DungeonScene extends Phaser.Scene {
         const char = this.cb.getCharacter();
         const item = generateRacialDrop({
           race: char.race,
-          zoneIndex: this.zoneIdx,
-          charLevel: Math.max(char.level, e.level),
+          zoneIndex: Math.min(5, this.zoneIdx),
+          charLevel: Math.max(char.level, Math.min(100, e.level)),
           prestige: char.prestige,
           isBoss,
         });
@@ -1775,8 +2032,8 @@ export class DungeonScene extends Phaser.Scene {
         if (isBoss && Math.random() < 0.22) {
           const extra = generateRacialDrop({
             race: char.race,
-            zoneIndex: this.zoneIdx,
-            charLevel: Math.max(char.level, e.level),
+            zoneIndex: Math.min(5, this.zoneIdx),
+            charLevel: Math.max(char.level, Math.min(100, e.level)),
             prestige: char.prestige,
             isBoss: true,
           });
@@ -1794,14 +2051,19 @@ export class DungeonScene extends Phaser.Scene {
       }
     }
 
-    if (isSuperBoss) {
+    if (isEdoBoss) {
+      this.edoBossRespawnAt = this.time.now + 60000;
+      sfx.prestige();
+      this.cb.onBossDefeated(this.zoneIdx, 'miniboss_edo');
+    } else if (isSuperBoss) {
       this.superBossRespawnAt = this.time.now + 60000;
       sfx.prestige();
-      this.cb.onBossDefeated(this.zoneIdx, true);
+      this.cb.onBossDefeated(this.zoneIdx, 'superboss');
+      this.refreshPortalVisuals();
     } else if (isBoss) {
-      this.bossRespawnAt = this.time.now + BOSS_RESPAWN_MS;
+      this.bossRespawnAt = this.time.now + (isXenoBlood ? 60000 : BOSS_RESPAWN_MS);
       sfx.victory();
-      this.cb.onBossDefeated(this.zoneIdx, false);
+      this.cb.onBossDefeated(this.zoneIdx, 'boss');
       this.refreshPortalVisuals();
     }
   }
@@ -1925,18 +2187,39 @@ export class DungeonScene extends Phaser.Scene {
 
     const zone = ZONES[this.zoneIdx];
     const inSecretArea = this.secretRoomOpen && Boolean(this.layout.secretRoom) && this.player.y < 14 * TILE_SIZE;
+    const inEdoAlcove =
+      Boolean(this.layout.lateralMiniBoss) &&
+      this.isEdoUser() &&
+      this.player.x < 13 * TILE_SIZE &&
+      this.player.y >= 11 * TILE_SIZE &&
+      this.player.y <= 22 * TILE_SIZE;
+
     const superBoss = this.enemies.find((e) => e.kind === 'superboss') || null;
+    const edoBoss = this.enemies.find((e) => e.kind === 'miniboss_edo') || null;
     const normalBoss = this.enemies.find((e) => e.kind === 'boss') || null;
 
-    const activeBoss = inSecretArea ? superBoss : normalBoss;
-    const activeBossLevel = inSecretArea && this.layout.secretRoom ? this.layout.secretRoom.bossLevel : this.layout.bossLevel;
-    const bossRespawnSec = inSecretArea
-      ? this.superBossRespawnAt > time
-        ? Math.ceil((this.superBossRespawnAt - time) / 1000)
+    const activeBoss = inEdoAlcove ? edoBoss : inSecretArea ? superBoss : normalBoss;
+    const activeBossLevel = inEdoAlcove
+      ? this.layout.lateralMiniBoss!.level
+      : inSecretArea && this.layout.secretRoom
+        ? this.layout.secretRoom.bossLevel
+        : this.layout.bossLevel;
+    const activeBossLevelLabel = inEdoAlcove
+      ? 'Lv.1B'
+      : this.zoneIdx === 6
+        ? 'Lv.1M'
+        : `Lv.${formatNum(activeBossLevel)}`;
+    const bossRespawnSec = inEdoAlcove
+      ? this.edoBossRespawnAt > time
+        ? Math.ceil((this.edoBossRespawnAt - time) / 1000)
         : 0
-      : this.bossRespawnAt > time
-        ? Math.ceil((this.bossRespawnAt - time) / 1000)
-        : 0;
+      : inSecretArea
+        ? this.superBossRespawnAt > time
+          ? Math.ceil((this.superBossRespawnAt - time) / 1000)
+          : 0
+        : this.bossRespawnAt > time
+          ? Math.ceil((this.bossRespawnAt - time) / 1000)
+          : 0;
 
     // Minimappa mostra solo la porzione visibile finché la stanza segreta è chiusa!
     const minY = this.layout.secretRoom && !this.secretRoomOpen ? this.layout.secretRoom.lockedCameraMinRow * TILE_SIZE : 0;
@@ -1949,7 +2232,7 @@ export class DungeonScene extends Phaser.Scene {
       dots.push({
         nx: e.sprite.x / this.worldW,
         ny: normY(e.sprite.y),
-        kind: e.kind === 'boss' || e.kind === 'superboss' ? 'boss' : 'mob',
+        kind: e.kind === 'boss' || e.kind === 'superboss' || e.kind === 'miniboss_edo' ? 'boss' : 'mob',
       });
     }
     for (const c of this.chests) {
@@ -1958,17 +2241,26 @@ export class DungeonScene extends Phaser.Scene {
       }
     }
     if (this.nextPortalSprite) {
-      dots.push({ nx: this.nextPortalSprite.x / this.worldW, ny: normY(this.nextPortalSprite.y), kind: 'portal' });
+      if (!(this.zoneIdx === 5 && !this.secretRoomOpen)) {
+        dots.push({ nx: this.nextPortalSprite.x / this.worldW, ny: normY(this.nextPortalSprite.y), kind: 'portal' });
+      }
     }
 
     this.cb.onHudUpdate({
       hp: this.hp,
       maxHp: this.stats.maxHp,
       zoneIdx: this.zoneIdx,
-      zoneName: inSecretArea ? 'Santuario Segreto' : zone.name,
-      zoneLevelRange: inSecretArea ? 'Lv.1000' : `Lv.${zone.baseEnemyLevel}–${this.layout.bossLevel}`,
+      zoneName: inEdoAlcove ? 'Alcova di EDO' : inSecretArea ? 'Santuario Segreto' : zone.name,
+      zoneLevelRange: inEdoAlcove
+        ? 'Lv.1B'
+        : inSecretArea
+          ? 'Lv.1000'
+          : this.zoneIdx === 6
+            ? 'Lv.1.2k–1M'
+            : `Lv.${zone.baseEnemyLevel}–${this.layout.bossLevel}`,
       bossName: activeBoss ? activeBoss.name : null,
       bossLevel: activeBossLevel,
+      bossLevelLabel: activeBossLevelLabel,
       bossHp: activeBoss ? activeBoss.hp : 0,
       bossMaxHp: activeBoss ? activeBoss.maxHp : 0,
       bossRespawnSec,
