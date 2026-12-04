@@ -85,6 +85,7 @@ interface EnemyEntity {
   speed: number;
   nextAttackAt: number;
   nextSpecialAt: number;
+  nextRegenAt: number;
   slowUntil: number;
   armorUntil: number;
   burnUntil: number;
@@ -826,27 +827,30 @@ export class DungeonScene extends Phaser.Scene {
     sprite.setCollideWorldBounds(true);
     sprite.setDepth(isAnyBoss ? 11 : 9);
 
-    // Scaling impegnativo calibrato su Liv. 1 -> 100, Super Re Lv.1000, XenoBlood Lv.1M ed EDO Lv.1B + x2 ogni 10 prestigi!
+    // Scaling impegnativo calibrato su Liv. 1 -> 100, Super Re Lv.1000, XenoBlood Lv.1M ed EDO Lv.1B
+    // Cresce fluidamente con ogni Prestigio + raddoppia x2 ogni 10 prestigi!
     const tierMult = this.stats.enemyTierMult;
+    const prestigeSmooth = 1 + char.prestige * 0.45;
+    const enemyPrestigeFactor = tierMult * prestigeSmooth;
     const cappedLv = Math.min(2500, enemyLevel);
     const lvlScale = 1 + (cappedLv - 1) * 0.24 + Math.pow(cappedLv, 1.48) * 0.045;
     const zoneScale = 1 + zone.index * 0.45;
-    const power = lvlScale * zoneScale * tierMult;
+    const power = lvlScale * zoneScale * enemyPrestigeFactor;
 
     const baseHp = kind === 'superboss' ? 620 : kind === 'boss' ? 420 : kind === 'heavy' ? 115 : kind === 'ranged' ? 62 : 78;
     const baseAtk = kind === 'superboss' ? 32 : kind === 'boss' ? 25 : kind === 'heavy' ? 18 : kind === 'ranged' ? 14 : 13;
     const baseSpd = kind === 'miniboss_edo' ? 128 : isXenoBlood || kind === 'superboss' ? 120 : kind === 'boss' ? 102 : kind === 'heavy' ? 76 : kind === 'ranged' ? 86 : 108;
 
     let maxHp = Math.round(baseHp * power);
-    let atk = Math.round(baseAtk * Math.pow(lvlScale * zoneScale, 0.84) * tierMult);
+    let atk = Math.round(baseAtk * Math.pow(lvlScale * zoneScale, 0.84) * enemyPrestigeFactor);
 
     if (isXenoBlood) {
-      maxHp = Math.round(140_000_000 * tierMult);
-      atk = Math.round(180_000 * tierMult);
+      maxHp = Math.round(140_000_000 * enemyPrestigeFactor);
+      atk = Math.round(240_000 * enemyPrestigeFactor);
     } else if (kind === 'miniboss_edo') {
       // Easter Egg EDO Lv.1B: 1 HP — muore in 1 colpo!
       maxHp = 1;
-      atk = Math.round(650_000 * tierMult);
+      atk = Math.round(900_000 * enemyPrestigeFactor);
     }
 
     const barW = isXenoBlood || kind === 'superboss' ? 92 : kind === 'miniboss_edo' ? 82 : kind === 'boss' ? 74 : 36;
@@ -960,6 +964,7 @@ export class DungeonScene extends Phaser.Scene {
       speed: baseSpd,
       nextAttackAt: this.time.now + Phaser.Math.Between(600, 1400),
       nextSpecialAt: this.time.now + 2400,
+      nextRegenAt: this.time.now + 1000,
       slowUntil: 0,
       armorUntil: 0,
       burnUntil: 0,
@@ -1526,6 +1531,14 @@ export class DungeonScene extends Phaser.Scene {
         if (e.hp <= 0) continue;
       }
 
+      // Rigenerazione continua 1% HP al secondo per TUTTI i Boss (escluso EDO 1HP)!
+      if ((e.kind === 'boss' || e.kind === 'superboss') && e.hp > 0 && e.hp < e.maxHp && time >= e.nextRegenAt) {
+        e.nextRegenAt = time + 1000;
+        const regen = Math.max(1, Math.round(e.maxHp * 0.01));
+        e.hp = Math.min(e.maxHp, e.hp + regen);
+        this.spawnFloatingText(e.sprite.x, e.sprite.y - 36, `+${formatNum(regen)}`, '#4ADE80', 10);
+      }
+
       const distToPlayer = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, this.player.x, this.player.y);
       const distToHome = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, e.homeX, e.homeY);
       const isBossLike = e.kind === 'boss' || e.kind === 'superboss' || e.kind === 'miniboss_edo';
@@ -1549,7 +1562,7 @@ export class DungeonScene extends Phaser.Scene {
 
         if (time < e.dashUntil) {
           e.sprite.setVelocity(e.dashVx, e.dashVy);
-          if (distToPlayer < 40) this.damagePlayer(Math.round(e.atk * 1.25), e.level, time);
+          if (distToPlayer < 40) this.damagePlayer(Math.round(e.atk * 1.25), e.level, time, isBossLike);
         } else if (isBossLike) {
           this.updateBossBehavior(e, time, angle, distToPlayer, slowMult);
         } else if (e.kind === 'ranged') {
@@ -1608,7 +1621,7 @@ export class DungeonScene extends Phaser.Scene {
 
     const spd = e.speed * (enraged ? 1.22 : 1) * slowMult;
     e.sprite.setVelocity(Math.cos(angle) * spd, Math.sin(angle) * spd);
-    if (dist < 42) this.damagePlayer(e.atk, e.level, time);
+    if (dist < 42) this.damagePlayer(e.atk, e.level, time, true);
 
     if (time < e.nextSpecialAt) return;
 
@@ -1858,7 +1871,7 @@ export class DungeonScene extends Phaser.Scene {
         this.tweens.add({ targets: burst, alpha: 0, scale: 1.15, duration: 180, onComplete: () => burst.destroy() });
         const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, x, y);
         if (d <= radius) {
-          this.damagePlayer(dmg, attackerLevel, this.time.now);
+          this.damagePlayer(dmg, attackerLevel, this.time.now, true);
         }
       },
     });
@@ -1871,7 +1884,8 @@ export class DungeonScene extends Phaser.Scene {
     speed: number,
     atk: number,
     level: number,
-    tint?: number
+    tint?: number,
+    isBossSource = false
   ): void {
     const p = this.enemyProjectiles.create(x, y, 'proj-enemy') as Phaser.Physics.Arcade.Sprite;
     p.setScale(1.15);
@@ -1880,6 +1894,7 @@ export class DungeonScene extends Phaser.Scene {
     p.setVelocity(Math.cos(angle) * speed, Math.sin(angle) * speed);
     p.setData('atk', atk);
     p.setData('level', level);
+    p.setData('isBoss', isBossSource || level >= 1000 || Boolean(tint));
     this.time.delayedCall(2200, () => {
       if (p.active) p.destroy();
     });
@@ -1893,8 +1908,9 @@ export class DungeonScene extends Phaser.Scene {
       if (d < 18) {
         const atk = (p.getData('atk') as number) || 10;
         const lvl = (p.getData('level') as number) || 1;
+        const isBoss = Boolean(p.getData('isBoss'));
         p.destroy();
-        this.damagePlayer(atk, lvl, time);
+        this.damagePlayer(atk, lvl, time, isBoss);
       }
       return true;
     });
@@ -2123,7 +2139,7 @@ export class DungeonScene extends Phaser.Scene {
     }
   }
 
-  private damagePlayer(rawAtk: number, attackerLevel: number, time: number): void {
+  private damagePlayer(rawAtk: number, attackerLevel: number, time: number, isBossHit = false): void {
     if (time < this.invulnUntil || this.dead || this.isPointInSanctuary(this.player.x, this.player.y)) {
       return;
     }
@@ -2134,9 +2150,31 @@ export class DungeonScene extends Phaser.Scene {
     const gap = Math.max(0, attackerLevel - (playerLvl + 3));
     const gapAmp = Math.min(4.2, 1 + gap * 0.11);
 
-    const defMitigation = 100 / (100 + this.stats.def * 2.0);
+    // Formula armatura relativa all'attacco nemico + cap massimo 72% riduzione (evita invincibilità 99.9% a P6+)
+    const armorScale = Math.max(100, rawAtk * 0.75);
+    const defMitigation = Math.max(0.28, armorScale / (armorScale + this.stats.def * 1.4));
     const stoneMult = time < this.stoneShieldUntil ? 0.45 : 1;
-    const finalDmg = Math.max(1, Math.round(rawAtk * gapAmp * defMitigation * stoneMult));
+
+    let dmg = rawAtk * gapAmp * defMitigation * stoneMult;
+
+    // Soglia minima di minaccia % MaxHP per Boss & Superboss così anche a Prestigio alto con equip Xeno restano letali!
+    const bossPctBase =
+      attackerLevel >= 1_000_000_000
+        ? 0.9 // EDO Lv.1B
+        : attackerLevel >= 1_000_000
+          ? 0.55 // XenoBlood Lv.1M (almeno ~15% HP/colpo anche con DEF al cap!)
+          : attackerLevel >= 1_000
+            ? 0.3 // Super Re dei Demoni Lv.1000 (almeno ~8.5% HP/colpo)
+            : isBossHit
+              ? 0.14 // Boss di zona (almeno ~4% HP/colpo)
+              : 0;
+
+    if (bossPctBase > 0) {
+      const bossFloor = this.stats.maxHp * bossPctBase * defMitigation * stoneMult;
+      dmg = Math.max(dmg, bossFloor);
+    }
+
+    const finalDmg = Math.max(1, Math.round(dmg));
 
     this.hp = Math.max(0, this.hp - finalDmg);
     sfx.playerHurt();
