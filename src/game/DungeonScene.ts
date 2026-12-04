@@ -844,7 +844,8 @@ export class DungeonScene extends Phaser.Scene {
       maxHp = Math.round(140_000_000 * tierMult);
       atk = Math.round(180_000 * tierMult);
     } else if (kind === 'miniboss_edo') {
-      maxHp = Math.round(1_500_000_000 * tierMult);
+      // Easter Egg EDO Lv.1B: 1 HP — muore in 1 colpo!
+      maxHp = 1;
       atk = Math.round(650_000 * tierMult);
     }
 
