@@ -170,20 +170,22 @@ export function sellItem(char: CharacterSave, itemId: string): number {
 }
 
 /**
- * Vende in blocco gli oggetti dello zaino delle rarità indicate (Xeno sempre protetto).
+ * Vende in blocco gli oggetti dello zaino delle rarità indicate.
+ * Di default gli Xeno sono protetti, salvo quando `allowXeno = true` (es. bottone esplicito "Vendi Xeno").
  */
 export function sellItemsByRarity(
   char: CharacterSave,
-  rarities: RarityId[]
+  rarities: RarityId[],
+  allowXeno = false
 ): { count: number; gold: number } {
-  const allowed = new Set<RarityId>(rarities.filter((r) => r !== 'xeno'));
+  const allowed = new Set<RarityId>(allowXeno ? rarities : rarities.filter((r) => r !== 'xeno'));
   if (allowed.size === 0) return { count: 0, gold: 0 };
 
   let count = 0;
   let gold = 0;
   const keep: ItemInstance[] = [];
   for (const item of char.inventory) {
-    if (item.rarity !== 'xeno' && allowed.has(item.rarity)) {
+    if ((allowXeno || item.rarity !== 'xeno') && allowed.has(item.rarity)) {
       count += 1;
       gold += item.sellValue;
     } else {

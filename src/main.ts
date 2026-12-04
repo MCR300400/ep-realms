@@ -1061,27 +1061,45 @@ function renderDrawer(): void {
         ? `⚡ Statistiche & Prestigio (P${char.prestige})`
         : `🛡️ Equipaggiamento & Forgia (${RACES[char.race].name})`;
 
-  drawerContainer.innerHTML = `
-    <div class="drawer-backdrop" id="drawer-backdrop">
-      <div class="drawer-sheet">
-        <div class="drawer-head">
-          <strong style="font-size:0.94rem;">${esc(title)}</strong>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-close-drawer">Torna al Gioco</button>
-        </div>
-        <div class="drawer-body" id="drawer-body"></div>
-      </div>
-    </div>
-  `;
+  const existingBackdrop = document.getElementById('drawer-backdrop');
+  const existingBody = document.getElementById('drawer-body');
+  const sameTab = existingBackdrop?.dataset.drawerTab === openDrawer && existingBody !== null;
+  const prevScroll = sameTab ? existingBody.scrollTop : 0;
 
-  document.getElementById('drawer-backdrop')?.addEventListener('click', (e) => {
-    if ((e.target as HTMLElement).id === 'drawer-backdrop') closeDrawer();
-  });
-  document.getElementById('btn-close-drawer')?.addEventListener('click', closeDrawer);
+  if (!sameTab) {
+    drawerContainer.innerHTML = `
+      <div class="drawer-backdrop" id="drawer-backdrop" data-drawer-tab="${openDrawer}">
+        <div class="drawer-sheet">
+          <div class="drawer-head">
+            <strong id="drawer-title" style="font-size:0.94rem;">${esc(title)}</strong>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-close-drawer">Torna al Gioco</button>
+          </div>
+          <div class="drawer-body" id="drawer-body"></div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('drawer-backdrop')?.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).id === 'drawer-backdrop') closeDrawer();
+    });
+    document.getElementById('btn-close-drawer')?.addEventListener('click', closeDrawer);
+  } else {
+    const titleEl = document.getElementById('drawer-title');
+    if (titleEl) titleEl.textContent = title;
+  }
 
   const body = document.getElementById('drawer-body')!;
   if (openDrawer === 'travel') renderTravelDrawer(body, char);
   else if (openDrawer === 'stats') renderStatsDrawer(body, char);
   else renderGearDrawer(body, char);
+
+  // Ripristina esattamente la posizione di scroll senza tornare mai all'inizio!
+  if (sameTab) {
+    body.scrollTop = prevScroll;
+    requestAnimationFrame(() => {
+      body.scrollTop = prevScroll;
+    });
+  }
 }
 
 function renderTravelDrawer(container: HTMLElement, char: CharacterSave): void {
@@ -1505,11 +1523,11 @@ function renderGearDrawer(container: HTMLElement, char: CharacterSave): void {
       </div>
 
       ${(() => {
+        if (char.inventory.length === 0) return '';
         const nonXeno = char.inventory.filter((i) => i.rarity !== 'xeno');
-        if (nonXeno.length === 0) return '';
-        const totalGold = nonXeno.reduce((acc, i) => acc + i.sellValue, 0);
-        const sellableRarities: RarityId[] = ['comune', 'raro', 'epico', 'leggendario', 'mitico'];
-        const pills = sellableRarities
+        const totalNonXenoGold = nonXeno.reduce((acc, i) => acc + i.sellValue, 0);
+        const allRarities: RarityId[] = ['comune', 'raro', 'epico', 'leggendario', 'mitico', 'xeno'];
+        const pills = allRarities
           .map((rid) => {
             const matching = char.inventory.filter((i) => i.rarity === rid);
             if (matching.length === 0) return '';
@@ -1536,14 +1554,18 @@ function renderGearDrawer(container: HTMLElement, char: CharacterSave): void {
         return `
           <div class="quick-sell-panel">
             <div class="quick-sell-head">
-              <span style="font-size:0.75rem;font-weight:800;color:#E2E8F0;">💰 Vendita Rapida</span>
-              <span class="xeno-safe-pill">🛡️ Xeno protetti</span>
+              <span style="font-size:0.75rem;font-weight:800;color:#E2E8F0;">💰 Vendita Rapida per Rarità</span>
+              <span class="xeno-safe-pill">Xeno vendibile solo dal tasto dedicato</span>
             </div>
             <div class="quick-sell-grid">${pills}</div>
-            <button type="button" class="btn-sell-all-hero" id="btn-sell-all-non-xeno">
-              <span>🗑️ Vendi Tutti i non-Xeno (${nonXeno.length})</span>
-              <span class="sell-gold-badge mono">+${formatNum(totalGold)}💰</span>
-            </button>
+            ${
+              nonXeno.length > 0
+                ? `<button type="button" class="btn-sell-all-hero" id="btn-sell-all-non-xeno">
+                    <span>🗑️ Vendi Tutti i non-Xeno (${nonXeno.length})</span>
+                    <span class="sell-gold-badge mono">+${formatNum(totalNonXenoGold)}💰</span>
+                  </button>`
+                : ''
+            }
           </div>
         `;
       })()}
@@ -1799,7 +1821,7 @@ function renderGearDrawer(container: HTMLElement, char: CharacterSave): void {
   container.querySelectorAll('[data-sell-rarity]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const rid = (btn as HTMLElement).dataset.sellRarity as RarityId;
-      const res = sellItemsByRarity(char, [rid]);
+      const res = sellItemsByRarity(char, [rid], rid === 'xeno');
       if (res.count > 0) {
         saveAccount(account!);
         sfx.loot(false);
